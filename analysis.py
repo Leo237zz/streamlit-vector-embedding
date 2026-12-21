@@ -34,12 +34,15 @@ def principal_components(matrix):
     """PCA bằng SVD. Dùng cùng hệ trục cho cả hình 2D và 3D."""
     centered = matrix - matrix.mean(axis=0)
     _, singular_values, axes = np.linalg.svd(centered, full_matrices=False)
-    if singular_values[0] == 0:
-        raise ValueError("PCA yêu cầu ít nhất một chiều có phương sai.")
-    axes = axes[:3].copy()
-    # Quy ước dấu để đồ thị có cùng hướng trục với báo cáo.
+    # Chọn tối đa ba trục có phương sai lớn nhất.
+    components = min(3, max(0, len(matrix) - 1))
+    axes = axes[:components].copy()
     largest_loading = np.argmax(np.abs(axes), axis=1)
-    axes *= np.sign(axes[np.arange(3), largest_loading])[:, None]
-    coordinates = centered @ axes.T
-    variance = singular_values[:3] ** 2 / np.sum(singular_values ** 2)
+    signs = np.sign(axes[np.arange(components), largest_loading])
+    coordinates = np.zeros((len(matrix), 3))
+    coordinates[:, :components] = centered @ (axes * signs[:, None]).T
+    variance = np.zeros(3)
+    total_variance = np.sum(singular_values ** 2)
+    if total_variance > 0:
+        variance[:components] = singular_values[:components] ** 2 / total_variance
     return coordinates, variance
