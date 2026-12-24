@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"></head><body>
+<script type="module">
+  const send = (type, data = {}) => window.parent.postMessage({isStreamlitMessage: true, type, ...data}, "*");
+  let modelPromise;
+  let activeRequest = null;
+  let completedRequest = null;
+
+  async function loadModel() {
+    if (!modelPromise) {
+      modelPromise = import("https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2").then(({pipeline, env}) => {
+        env.allowLocalModels = false;
+        env.backends.onnx.wasm.proxy = false;
+        return pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", {quantized: true});
+      }).catch(error => { modelPromise = null; throw error; });
+    }
+    return modelPromise;
+  }
+
+  // Match Taubyte: a separate inference per input, average token embeddings,
+  // then normalize with JavaScript Number precision.
+  async function embed(model, name) {
+    const output = await model(name.trim());
+    const values = Array.from(output.data);
+    const dims = output.dims;
+    const width = dims[dims.length - 1];
+    if (width !== 384 || values.length % width !== 0) throw new Error("Kích thước vector không hợp lệ.");
+    const count = values.length / width;
+    const result = Array(width).fill(0);
+    for (let token = 0; token < count; token++) {
+      for (let i = 0; i < width; i++) result[i] += values[token * width + i];
+    }
+    for (let i = 0; i < width; i++) result[i] /= count;
+    const norm = Math.sqrt(result.reduce((sum, value) => sum + value * value, 0));
+    if (!Number.isFinite(norm) || norm === 0) throw new Error("Không thể chuẩn hóa vector.");
+    return result.map(value => value / norm);
+  }
+
+  window.addEventListener("message", async event => {
+    if (event.source !== window.parent || event.data?.type !== "streamlit:render") return;
+    const {request_id: id, names} = event.data.args || {};
+    if (!id || !Array.isArray(names) || activeRequest === id || completedRequest === id) return;
+    activeRequest = id;
+    try {
+      const model = await loadModel();
+      const vectors = [];
+      for (const name of names) vectors.push(await embed(model, name));
+      completedRequest = id;
+      send("streamlit:setComponentValue", {value: {request_id: id, vectors}, dataType: "json"});
+    } catch (error) {
+      completedRequest = id;
+      send("streamlit:setComponentValue", {value: {request_id: id, error: String(error?.message || error)}, dataType: "json"});
+    } finally { if (activeRequest === id) activeRequest = null; }
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+  send("streamlit:setFrameHeight", {height: 0});
+</script></body></html>

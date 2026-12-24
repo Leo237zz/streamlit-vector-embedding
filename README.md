@@ -28,7 +28,7 @@ Giao diện dùng phong cách doFiin: nền trắng, chữ navy, điểm nhấn 
 - Nội dung nhập và tệp tải lên được giữ trong phiên khi chuyển nguồn dữ liệu. Tệp được khôi phục hiển thị dưới dạng **Tệp đang giữ**, có nút bỏ tệp riêng.
 - Khi sửa đầu vào, ứng dụng ghi rõ nếu đang hiển thị kết quả của lần phân tích trước. Nếu phân tích thất bại, biểu đồ và dữ liệu xuất cũ được ẩn cho đến lần phân tích thành công tiếp theo.
 
-Lần đầu phân tích tùy chỉnh, ứng dụng tải mô hình ONNX all-MiniLM-L6-v2 lượng tử hóa và bộ tách từ từ Hugging Face. Việc tạo vector chạy trong tiến trình Streamlit, trên máy bạn khi chạy cục bộ hoặc trên máy chủ của app khi triển khai. Hai tệp mô hình được lưu vào bộ nhớ đệm của môi trường chạy.
+Ở chế độ tùy chỉnh, trình duyệt tải Transformers.js và mô hình all-MiniLM-L6-v2 lượng tử hóa, sau đó tạo vector cho từng tên và gửi kết quả về ứng dụng để tính cosine và PCA. Lần đầu cần kết nối mạng để tải thư viện và mô hình; thời gian xử lý phụ thuộc vào trình duyệt và thiết bị. Chế độ dữ liệu báo cáo dùng bốn vector Taubyte đã lưu sẵn.
 
 ## Xem và xuất kết quả
 

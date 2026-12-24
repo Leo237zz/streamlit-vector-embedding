@@ -19,6 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 class DashboardTests(unittest.TestCase):
     def setUp(self):
         st.cache_resource.clear()
+        def declare_component(*args, **kwargs):
+            def browser_component(request_id, names, **options):
+                from embedding_model import NameEmbedder
+                try:
+                    vectors = NameEmbedder().encode(tuple(names))
+                    return {'request_id': request_id, 'vectors': np.asarray(vectors).tolist()}
+                except Exception as exc:
+                    return {'request_id': request_id, 'error': str(exc)}
+            return browser_component
+        patcher = patch('streamlit.components.v1.declare_component', side_effect=declare_component)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def app(self):
         app = AppTest.from_file(str(ROOT/'app.py'), default_timeout=30).run()
@@ -126,12 +138,30 @@ class DashboardTests(unittest.TestCase):
         matrix = np.random.default_rng(42).normal(size=(126, 384))
         app = self.app()
         app.session_state['custom_result'] = (names, matrix)
+        app.session_state['embedding-version'] = 'taubyte-browser-v1'
         app.radio(key='source-mode').set_value('Danh sách tùy chỉnh').run()
         self.assertFalse(app.exception)
         self.assertEqual(len(app.multiselect[0].value), 125)
         self.navigate(app, 2)
         self.assertEqual(len(app.dataframe[0].value), 125)
         self.assertEqual(len(app.dataframe[1].value), 126)
+
+    def test_waits_for_matching_browser_result_and_handles_failure(self):
+        response = {}
+        def component(**kwargs):
+            return response or None
+        with patch('streamlit.components.v1.declare_component', return_value=component):
+            app = AppTest.from_file(str(ROOT/'app.py'), default_timeout=30).run()
+            next(b for b in app.button if b.label == 'Phân tích danh sách').click().run()
+            request = app.session_state['embedding-request']
+            self.assertEqual(len(app.metric), 0)
+            response.update(request_id='outdated', vectors=load_embeddings(ROOT/'embedding_vectors.json').tolist())
+            app.run()
+            self.assertEqual(len(app.metric), 0)
+            response.update(request_id=request['id'], error='Không tải được mô hình')
+            app.run()
+            self.assertTrue(app.error)
+            self.assertEqual(len(app.metric), 0)
 
     def test_default_screen_accepts_direct_input_without_switching_source(self):
         matrix = load_embeddings(ROOT/'embedding_vectors.json')[:3]

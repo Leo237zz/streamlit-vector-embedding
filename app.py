@@ -1,5 +1,6 @@
 """Dashboard Streamlit cho Phần I của báo cáo vector embedding."""
 import json
+from uuid import uuid4
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -8,6 +9,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 from analysis import NAMES, REFERENCE, cosine_similarity, load_embeddings, principal_components
 from name_inputs import combine_names, read_names
@@ -15,7 +17,9 @@ from theme import render_shell, remember, restore
 
 ROOT = Path(__file__).resolve().parent
 COLORS = ("#142337", "#687FA6", "#C19845", "#3C7771")
-PLOT_CONFIG = {"displaylogo": False, "toImageButtonOptions": {"scale": 3}}
+PLOT_CONFIG = {"displaylogo": False, "toImageButtonOptions": {"format": "png", "width": 1200, "height": 700, "scale": 2}}
+EMBEDDING_VERSION = "taubyte-browser-v1"
+browser_embedding = components.declare_component("browser_embedding", path=str(ROOT / "browser_embedder"))
 st.set_page_config(page_title="Vector embedding và PCA", page_icon="⟡", layout="wide")
 
 page, source_mode = render_shell()
@@ -37,6 +41,11 @@ def pca_chart(names, coords, ratios, scores, winner, mode, show_links):
 
     def positions(rows):
         return dict(zip("xyz"[:dimensions], rows))
+
+    def padded_range(axis):
+        low, high = float(np.min(coords[:, axis])), float(np.max(coords[:, axis]))
+        padding = max((high - low) * 0.22, 0.1)
+        return [low - padding, high + padding]
 
     if show_links:
         for color in dict.fromkeys(point_colors[1:]):
@@ -79,21 +88,23 @@ def pca_chart(names, coords, ratios, scores, winner, mode, show_links):
                     "line": {"color": "white", "width": 1}},
         ))
     fig.update_layout(
-        height=435, margin={"l": 12 if three_d else 46, "r": 16, "t": 12, "b": 44},
+        height=500, margin={"l": 42 if three_d else 64, "r": 38, "t": 76, "b": 70},
         paper_bgcolor="#ffffff", plot_bgcolor="#ffffff",
         font={"family": "geist, sans-serif", "color": "#64748b", "size": 12},
-        legend={"orientation": "h", "y": 1.02, "x": 0, "font": {"size": 10}},
+        legend={"orientation": "h", "y": 1.08, "yanchor": "bottom", "x": 0,
+                "xanchor": "left", "font": {"size": 10}, "bgcolor": "rgba(255,255,255,0)"},
     )
     if three_d:
         scene_axes = {
-            direction: {"title": title, "backgroundcolor": "#f7f9fc", "gridcolor": "#e2e8f0",
+            direction: {"title": title, "range": padded_range(index), "backgroundcolor": "#f7f9fc", "gridcolor": "#e2e8f0",
                         "showbackground": True, "zerolinecolor": "#bbcddd"}
-            for direction, title in zip(("xaxis", "yaxis", "zaxis"), axes)
+            for index, (direction, title) in enumerate(zip(("xaxis", "yaxis", "zaxis"), axes))
         }
-        fig.update_scenes(**scene_axes, aspectmode="cube", camera={"eye": {"x": 1.45, "y": -1.6, "z": 1.05}})
+        fig.update_scenes(**scene_axes, domain={"x": [0.05, 0.95], "y": [0.07, 0.93]},
+                          aspectmode="cube", camera={"eye": {"x": 1.45, "y": -1.6, "z": 1.05}})
     else:
-        fig.update_xaxes(title=axes[0], gridcolor="#dce6ed", zerolinecolor="#c8d5df")
-        fig.update_yaxes(title=axes[1], gridcolor="#dce6ed", zerolinecolor="#c8d5df",
+        fig.update_xaxes(title=axes[0], range=padded_range(0), gridcolor="#dce6ed", zerolinecolor="#c8d5df", automargin=True)
+        fig.update_yaxes(title=axes[1], range=padded_range(1), gridcolor="#dce6ed", zerolinecolor="#c8d5df", automargin=True,
                          scaleanchor="x", scaleratio=1)
     return fig
 
@@ -101,12 +112,6 @@ def pca_chart(names, coords, ratios, scores, winner, mode, show_links):
 @st.cache_data(show_spinner=False)
 def get_demo_matrix():
     return load_embeddings(ROOT / "embedding_vectors.json")
-
-
-@st.cache_resource(show_spinner=False)
-def get_model():
-    from embedding_model import NameEmbedder
-    return NameEmbedder()
 
 
 def remember_upload():
@@ -155,21 +160,48 @@ else:
     draft_signature = sha256(reference_input.encode() + b'\0' + typed_names.encode() + b'\0' +
                              (file_draft[0].encode() + b'\0' + file_draft[1] if file_draft else b'')).hexdigest()
     if submitted:
+        st.session_state.pop('embedding-request', None)
         try:
             file_names = read_names(*file_draft) if file_draft else []
             candidate_names = combine_names(reference_input, typed_names, file_names)
         except Exception as exc:
             st.session_state['custom-error'] = f"Kiểm tra lại danh sách họ tên. {exc}"
         else:
+            st.session_state['embedding-request'] = {
+                'id': uuid4().hex, 'names': candidate_names, 'signature': draft_signature,
+            }
+            st.session_state.pop('custom-error', None)
+
+    if (not submitted and 'custom_result' in st.session_state
+            and st.session_state.get('embedding-version') != EMBEDDING_VERSION
+            and 'embedding-request' not in st.session_state):
+        st.session_state['embedding-request'] = {
+            'id': uuid4().hex, 'names': st.session_state['custom_result'][0],
+            'signature': st.session_state.get('result-signature', draft_signature),
+        }
+
+    request = st.session_state.get('embedding-request')
+    if request:
+        result = browser_embedding(request_id=request['id'], names=list(request['names']),
+                                   key='embedding-browser', default=None)
+        if isinstance(result, dict) and result.get('request_id') == request['id']:
             try:
-                with st.spinner("Đang tạo vector 384 chiều và tính PCA…"):
-                    candidate_matrix = get_model().encode(candidate_names)
-            except Exception as exc:
-                st.session_state['custom-error'] = f"Chưa tạo được vector. Hãy kiểm tra kết nối khi tải mô hình từ Hugging Face rồi thử lại. Chi tiết: {exc}"
+                if result.get('error'):
+                    raise ValueError(result['error'])
+                candidate_matrix = np.asarray(result['vectors'], dtype=float)
+                if candidate_matrix.shape != (len(request['names']), 384) or not np.isfinite(candidate_matrix).all():
+                    raise ValueError('Mô hình trả về vector không hợp lệ.')
+            except (ValueError, TypeError, KeyError) as exc:
+                st.session_state['custom-error'] = f"Chưa tạo được vector. Kiểm tra kết nối và thử lại. Chi tiết: {exc}"
             else:
-                st.session_state["custom_result"] = (candidate_names, candidate_matrix)
-                st.session_state['result-signature'] = draft_signature
+                st.session_state['custom_result'] = (request['names'], candidate_matrix)
+                st.session_state['embedding-version'] = EMBEDDING_VERSION
+                st.session_state['result-signature'] = request['signature']
                 st.session_state.pop('custom-error', None)
+            st.session_state.pop('embedding-request', None)
+        else:
+            st.info('Đang tạo vector trên trình duyệt. Lần đầu có thể cần tải mô hình…')
+            st.stop()
     if st.session_state.get('custom-error'):
         st.error(st.session_state['custom-error'])
         st.info('Chưa có kết quả cho lần phân tích này. Sửa dữ liệu và bấm Phân tích danh sách để thử lại.')
